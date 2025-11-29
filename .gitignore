@@ -1,0 +1,5 @@
+build
+.vscode
+tests/output/
+tests/data/reference.fasta.fuzz.ref_ids
+tests/data/reference.fasta.fuzz.index
