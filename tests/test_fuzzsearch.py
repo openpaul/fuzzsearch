@@ -1,4 +1,8 @@
-#!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.12"
+# dependencies = []
+# ///
+
 """
 End-to-end tests for fuzzsearch.
 Validates that reported matches have correct k-mer lengths and mismatch counts.
@@ -7,6 +11,8 @@ Validates that reported matches have correct k-mer lengths and mismatch counts.
 import subprocess
 import tempfile
 import sys
+import gzip
+import shutil
 from pathlib import Path
 
 
@@ -444,6 +450,122 @@ class TestFuzzsearch:
                 "test_index_reuse", False, "Index was rebuilt unexpectedly"
             )
 
+    def test_gzipped_files(self):
+        """Test end-to-end with gzipped query and reference files."""
+        query_file = self.test_data_dir / "query.fasta"
+        ref_file = self.test_data_dir / "reference.fasta"
+
+        # Create gzipped versions
+        query_gz = self.output_dir / "query.fasta.gz"
+        ref_gz = self.output_dir / "reference.fasta.gz"
+
+        with open(query_file, "rb") as f_in:
+            with gzip.open(query_gz, "wb") as f_out:
+                shutil.copyfileobj(f_in, f_out)
+
+        with open(ref_file, "rb") as f_in:
+            with gzip.open(ref_gz, "wb") as f_out:
+                shutil.copyfileobj(f_in, f_out)
+
+        # Run with uncompressed files
+        output_uncompressed = self.output_dir / "test_uncompressed.tsv"
+        kmer_lengths = [4, 6]
+        max_mismatches = 1
+
+        if not run_fuzzsearch(
+            self.fuzzsearch_bin,
+            str(query_file),
+            str(ref_file),
+            str(output_uncompressed),
+            kmer_lengths,
+            max_mismatches,
+        ):
+            self._print_result("test_gzipped_files", False, "Uncompressed run failed")
+            return
+
+        # Run with gzipped files
+        output_compressed = self.output_dir / "test_compressed.tsv"
+
+        if not run_fuzzsearch(
+            self.fuzzsearch_bin,
+            str(query_gz),
+            str(ref_gz),
+            str(output_compressed),
+            kmer_lengths,
+            max_mismatches,
+        ):
+            self._print_result("test_gzipped_files", False, "Gzipped run failed")
+            return
+
+        # Parse both outputs
+        matches_uncompressed = parse_output_tsv(output_uncompressed)
+        matches_compressed = parse_output_tsv(output_compressed)
+
+        # Validate gzipped matches
+        query_seqs = parse_fasta(query_file)
+        ref_seqs = parse_fasta(ref_file)
+
+        passed, failed, errors = validate_matches(
+            matches_compressed, query_seqs, ref_seqs, max_mismatches
+        )
+
+        if failed > 0:
+            self._print_result(
+                "test_gzipped_files",
+                False,
+                f"{failed} invalid matches with gzipped files:\n  "
+                + "\n  ".join(errors[:5]),
+            )
+            return
+
+        # Compare results: should be identical
+        if len(matches_uncompressed) != len(matches_compressed):
+            self._print_result(
+                "test_gzipped_files",
+                False,
+                f"Different number of matches: uncompressed={len(matches_uncompressed)}, "
+                f"gzipped={len(matches_compressed)}",
+            )
+            return
+
+        # Convert to sets for comparison (order may differ)
+        matches_set_uncompressed = {
+            (
+                m["query_id"],
+                m["reference_id"],
+                m["k"],
+                m["query_pos"],
+                m["reference_pos"],
+            )
+            for m in matches_uncompressed
+        }
+        matches_set_compressed = {
+            (
+                m["query_id"],
+                m["reference_id"],
+                m["k"],
+                m["query_pos"],
+                m["reference_pos"],
+            )
+            for m in matches_compressed
+        }
+
+        if matches_set_uncompressed == matches_set_compressed:
+            self._print_result(
+                "test_gzipped_files",
+                True,
+                f"({len(matches_compressed)} matches, identical to uncompressed)",
+            )
+        else:
+            diff_count = len(
+                matches_set_uncompressed.symmetric_difference(matches_set_compressed)
+            )
+            self._print_result(
+                "test_gzipped_files",
+                False,
+                f"Results differ: {diff_count} non-matching entries",
+            )
+
     def run_all(self):
         """Run all tests and return exit code."""
         print("=" * 50)
@@ -458,6 +580,7 @@ class TestFuzzsearch:
         self.test_kmer_length_relationship()
         self.test_mismatch_count_relationship()
         self.test_index_reuse()
+        self.test_gzipped_files()
 
         print()
         print("=" * 50)

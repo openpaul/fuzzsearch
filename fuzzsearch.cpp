@@ -25,6 +25,7 @@
 #include <thread>
 #include <unordered_set>
 #include <vector>
+#include <cstdio>
 
 using seqan3::operator""_aa27;
 
@@ -51,10 +52,74 @@ std::string get_ref_ids_filename(const std::string &reference_file) {
   return reference_file + ".fuzz.ref_ids";
 }
 
+// Helper class to handle reading from potentially gzipped files
+class FileReader {
+private:
+  std::ifstream file_stream;
+  FILE* pipe_handle = nullptr;
+  std::istream* stream_ptr = nullptr;
+  bool is_pipe = false;
+
+public:
+  FileReader(const std::string& path) {
+    // Check if file is gzipped by extension
+    bool is_gzipped = (path.length() >= 3 && 
+                       path.substr(path.length() - 3) == ".gz");
+    
+    if (is_gzipped) {
+      // Use pipe from gzip to decompress
+      std::string command = "gzip -dc " + path;
+      pipe_handle = popen(command.c_str(), "r");
+      if (!pipe_handle) {
+        throw std::runtime_error("Failed to open gzipped file: " + path);
+      }
+      is_pipe = true;
+    } else {
+      file_stream.open(path);
+      if (!file_stream) {
+        throw std::runtime_error("Failed to open file: " + path);
+      }
+      stream_ptr = &file_stream;
+    }
+  }
+
+  ~FileReader() {
+    if (pipe_handle) {
+      pclose(pipe_handle);
+    }
+  }
+
+  bool getline(std::string& line) {
+    if (is_pipe) {
+      if (!pipe_handle) return false;
+      char buffer[65536];
+      if (fgets(buffer, sizeof(buffer), pipe_handle)) {
+        line = buffer;
+        // Remove trailing newline if present
+        if (!line.empty() && line.back() == '\n') {
+          line.pop_back();
+        }
+        return true;
+      }
+      return false;
+    } else {
+      return static_cast<bool>(std::getline(*stream_ptr, line));
+    }
+  }
+
+  explicit operator bool() const {
+    if (is_pipe) {
+      return pipe_handle != nullptr;
+    } else {
+      return stream_ptr && stream_ptr->good();
+    }
+  }
+};
+
 void fast_read_aa_fasta(const std::string &path, std::vector<std::string> &ids,
                         text_t &sequences) {
-  std::ifstream in(path);
-  if (!in)
+  FileReader reader(path);
+  if (!reader)
     throw std::runtime_error("Failed to open reference file: " + path);
 
   std::string line, current_id, current_seq;
@@ -66,7 +131,7 @@ void fast_read_aa_fasta(const std::string &path, std::vector<std::string> &ids,
   std::unordered_set<std::string> seen_ids;
   std::unordered_set<std::string> seen_sequences;
 
-  while (std::getline(in, line)) {
+  while (reader.getline(line)) {
     if (line.empty())
       continue;
 
@@ -309,8 +374,8 @@ void print_usage(const char *program_name) {
   std::cout
       << "Usage: " << program_name << " [OPTIONS]\n"
       << "Options:\n"
-      << "  -q, --query FILE        Query proteome FASTA file (required)\n"
-      << "  -r, --reference FILE    Reference proteome FASTA file (required)\n"
+      << "  -q, --query FILE        Query proteome FASTA file (gzipped or uncompressed)\n"
+      << "  -r, --reference FILE    Reference proteome FASTA file (gzipped or uncompressed)\n"
       << "  -o, --output FILE       Output TSV file (required)\n"
       << "  -k, --kmer-lengths LIST Comma-separated kmer lengths (default: "
          "8,12,18)\n"
@@ -322,7 +387,7 @@ void print_usage(const char *program_name) {
       << "  -h, --help              Show this help message\n"
       << "\nExample:\n"
       << "  " << program_name
-      << " -q query.fasta -r reference.fasta -o output.tsv -k 8,12,18 -m 3 -t "
+      << " -q query.fasta.gz -r reference.fasta.gz -o output.tsv -k 8,12,18 -m 3 -t "
          "4\n";
 }
 
