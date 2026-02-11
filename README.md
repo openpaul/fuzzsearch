@@ -10,7 +10,7 @@ cmake ..
 make -j
 ```
 
-Requires a C++20 compiler (GCC 12+). Dependencies (seqan3) are fetched automatically.
+Requires a C++23 compiler (GCC 13+ or Clang 16+). Dependencies (seqan3) are fetched automatically.
 
 ## Usage
 

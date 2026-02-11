@@ -10,7 +10,7 @@ jobs:
     
     strategy:
       matrix:
-        compiler: [g++-12, g++-13]
+        compiler: [g++-13]
     
     steps:
     - name: Checkout repository
