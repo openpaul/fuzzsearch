@@ -24,14 +24,14 @@ Requires a C++20 compiler (GCC 12+). Dependencies (seqan3) are fetched automatic
 # Works with gzipped files too
 ./fuzzsearch -q query.fasta.gz -r reference.fasta.gz -o results.tsv -k 8,12 -m 2 -t 4
 
-# Build index only (for large references)
-./fuzzsearch -r reference.fasta -o dummy -i
+# Build index only (for large references, no output file needed)
+./fuzzsearch -r reference.fasta -i
 ```
 
 Options:
 - `-q` query FASTA (gzipped or uncompressed)
 - `-r` reference FASTA (gzipped or uncompressed)
-- `-o` output TSV
+- `-o` output TSV (required for search, not used with `-i`)
 - `-k` k-mer lengths (comma-separated)
 - `-m` max mismatches
 - `-t` threads

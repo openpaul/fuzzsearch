@@ -377,7 +377,7 @@ void print_usage(const char *program_name) {
       << "Options:\n"
       << "  -q, --query FILE        Query proteome FASTA file (gzipped or uncompressed)\n"
       << "  -r, --reference FILE    Reference proteome FASTA file (gzipped or uncompressed)\n"
-      << "  -o, --output FILE       Output TSV file (required)\n"
+      << "  -o, --output FILE       Output TSV file (required for search, not used with -i)\n"
       << "  -k, --kmer-lengths LIST Comma-separated kmer lengths (default: "
          "8,12,18)\n"
       << "  -m, --max-mismatches N  Maximum mismatches allowed (default: 3)\n"
@@ -389,7 +389,9 @@ void print_usage(const char *program_name) {
       << "  -h, --help              Show this help message\n"
       << "\nExample:\n"
       << "  " << program_name
-      << " -q query.fasta.gz -r reference.fasta.gz -o output.tsv -k 8,12,18 -m 3 -t 4 -a\n";
+      << " -q query.fasta.gz -r reference.fasta.gz -o output.tsv -k 8,12,18 -m 3 -t 4 -a\n"
+      << "  " << program_name
+      << " -r reference.fasta.gz -i  # Build index only\n";
 }
 
 Config parse_arguments(int argc, char **argv) {
@@ -551,10 +553,26 @@ int main(int argc, char **argv) {
   auto start_time = std::chrono::steady_clock::now();
   Config config = parse_arguments(argc, argv);
 
-  if (config.help || config.query_file.empty() ||
-      config.reference_file.empty() || config.output_file.empty()) {
+  if (config.help) {
     print_usage(argv[0]);
-    return config.help ? 0 : 1;
+    return 0;
+  }
+
+  // For index-only mode, we only need reference file
+  if (config.index) {
+    if (config.reference_file.empty()) {
+      std::cerr << "Error: Reference file (-r) is required for index building\n";
+      print_usage(argv[0]);
+      return 1;
+    }
+  } else {
+    // For search mode, we need all three files
+    if (config.query_file.empty() || config.reference_file.empty() || 
+        config.output_file.empty()) {
+      std::cerr << "Error: Query (-q), reference (-r), and output (-o) files are required\n";
+      print_usage(argv[0]);
+      return 1;
+    }
   }
 
   std::string index_path = get_index_filename(config.reference_file);
