@@ -15,8 +15,11 @@ Requires a C++20 compiler (GCC 12+). Dependencies (seqan3) are fetched automatic
 ## Usage
 
 ```bash
-# Build index and search
+# Build index and search (outputs best hit per k-mer by default)
 ./fuzzsearch -q query.fasta -r reference.fasta -o results.tsv -k 8,12 -m 2 -t 4
+
+# Output all hits instead of just the best hit
+./fuzzsearch -q query.fasta -r reference.fasta -o results.tsv -k 8,12 -m 2 -t 4 -a
 
 # Works with gzipped files too
 ./fuzzsearch -q query.fasta.gz -r reference.fasta.gz -o results.tsv -k 8,12 -m 2 -t 4
@@ -33,6 +36,7 @@ Options:
 - `-m` max mismatches
 - `-t` threads
 - `-i` index only mode
+- `-a`, `--all-hits` output all hits (default: best hit only)
 
 ## Output
 
@@ -45,7 +49,7 @@ QUERY001	REF001	4	3	0
 QUERY001	REF003	4	3	1
 ```
 
-It will output *all* matches. Which can be many millions. But this was the usecase this was made for. If you want to limit to a single one you can modify the source code easily. Change `seqan3::search_cfg::hit_all{};` to `hit_single_best` ([https://docs.seqan.de/seqan3/3.0.2/group__search__configuration.html](https://docs.seqan.de/seqan3/3.0.2/group__search__configuration.html))
+It will output the **best hit per k-mer** by default (lowest number of errors). Use the `-a` / `--all-hits` flag to output all matches within the error bounds, which can be many millions of matches for large datasets.
 
 
 ## Testing
@@ -55,7 +59,3 @@ The end to end test can be run with:
 ```bash
 uv run tests/test_fuzzsearch.py
 ```
-
-
-## Todos
-- add flag for all vs best hit

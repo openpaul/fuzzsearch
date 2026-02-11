@@ -368,6 +368,7 @@ struct Config {
   bool index = false; // Only build index then quit
   bool help = false;
   int threads = 1;
+  bool all_hits = false; // false = best hit only (default), true = all hits
 };
 
 void print_usage(const char *program_name) {
@@ -384,11 +385,11 @@ void print_usage(const char *program_name) {
          "batch (default: 10000)\n"
       << "  -i, --index             Only build index and exit (optional)\n"
       << "  -t, --threads N         Number of threads to use (default: 1)\n"
+      << "  -a, --all-hits          Output all hits (default: best hit only)\n"
       << "  -h, --help              Show this help message\n"
       << "\nExample:\n"
       << "  " << program_name
-      << " -q query.fasta.gz -r reference.fasta.gz -o output.tsv -k 8,12,18 -m 3 -t "
-         "4\n";
+      << " -q query.fasta.gz -r reference.fasta.gz -o output.tsv -k 8,12,18 -m 3 -t 4 -a\n";
 }
 
 Config parse_arguments(int argc, char **argv) {
@@ -404,10 +405,11 @@ Config parse_arguments(int argc, char **argv) {
       {"index", no_argument, 0, 'i'}, // Only build index then quit
       {"help", no_argument, 0, 'h'},
       {"threads", required_argument, 0, 't'},
+      {"all-hits", no_argument, 0, 'a'},
       {0, 0, 0, 0}};
 
   int c;
-  while ((c = getopt_long(argc, argv, "q:r:o:k:m:b:t:ih", long_options,
+  while ((c = getopt_long(argc, argv, "q:r:o:k:m:b:t:iah", long_options,
                           nullptr)) != -1) {
     switch (c) {
     case 'q':
@@ -448,6 +450,9 @@ Config parse_arguments(int argc, char **argv) {
     case 't':
       config.threads = std::stoi(optarg);
       break;
+    case 'a':
+      config.all_hits = true;
+      break;
     default:
       std::cerr << "Unknown option\n";
       exit(1);
@@ -462,10 +467,11 @@ void worker_function(thread_safe_queue<sequence_batch_t> &queue,
                      const bi_index_t &index,
                      const std::vector<std::string> &ref_ids,
                      const std::vector<int> &kmer_lengths, int max_mismatches,
+                     bool all_hits,
                      std::atomic<size_t> &processed_count) {
   // Pre-compute search configuration
   // Note: No parallel config here - workers already run in parallel threads
-  auto search_cfg =
+  auto search_cfg_base =
       seqan3::search_cfg::max_error_total{seqan3::search_cfg::error_count{
           static_cast<uint8_t>(max_mismatches)}} |
       seqan3::search_cfg::max_error_substitution{
@@ -474,8 +480,16 @@ void worker_function(thread_safe_queue<sequence_batch_t> &queue,
       seqan3::search_cfg::max_error_insertion{
           seqan3::search_cfg::error_count{0}} |
       seqan3::search_cfg::max_error_deletion{
-          seqan3::search_cfg::error_count{0}} |
-      seqan3::search_cfg::hit_all{};
+          seqan3::search_cfg::error_count{0}};
+  
+  // Use dynamic hit configuration for optimal performance
+  // Best hit only (default): use hit_single_best (most efficient)
+  // All hits: use hit_all (return everything)
+  seqan3::search_cfg::hit dynamic_hit_cfg = all_hits
+      ? seqan3::search_cfg::hit{seqan3::search_cfg::hit_all{}}
+      : seqan3::search_cfg::hit{seqan3::search_cfg::hit_single_best{}};
+  
+  auto search_cfg = search_cfg_base | dynamic_hit_cfg;
 
   sequence_batch_t batch;
   while (queue.try_pop(batch)) {
@@ -498,6 +512,7 @@ void worker_function(thread_safe_queue<sequence_batch_t> &queue,
         // Search using the view directly
         auto results = seqan3::search(kmers_view, index, search_cfg);
 
+        // Output results (seqan3 already handles best hit vs all hits via config)
         for (auto result : results) {
           // result.query_id() IS the k-mer position in the sequence
           size_t query_pos = result.query_id();
@@ -628,7 +643,8 @@ int main(int argc, char **argv) {
     threads.emplace_back(worker_function, std::ref(queue),
                          std::ref(output_queue), std::cref(index),
                          std::cref(ref_ids), std::cref(config.kmer_lengths),
-                         config.max_mismatches, std::ref(processed_count));
+                         config.max_mismatches, config.all_hits,
+                         std::ref(processed_count));
   }
 
   // Start dedicated writer thread - eliminates lock contention!

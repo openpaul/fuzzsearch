@@ -76,6 +76,7 @@ def run_fuzzsearch(
     kmer_lengths,
     max_mismatches,
     threads=1,
+    all_hits=False,
 ):
     """Run fuzzsearch and return True if successful."""
     kmer_str = ",".join(str(k) for k in kmer_lengths)
@@ -94,6 +95,9 @@ def run_fuzzsearch(
         "-t",
         str(threads),
     ]
+
+    if all_hits:
+        cmd.append("-a")
 
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode != 0:
@@ -210,6 +214,7 @@ class TestFuzzsearch:
             str(output_file),
             kmer_lengths,
             max_mismatches,
+            all_hits=True,
         ):
             self._print_result("test_exact_matches", False, "fuzzsearch failed to run")
             return
@@ -249,6 +254,7 @@ class TestFuzzsearch:
             str(output_file),
             kmer_lengths,
             max_mismatches,
+            all_hits=True,
         ):
             self._print_result("test_fuzzy_matches", False, "fuzzsearch failed to run")
             return
@@ -294,6 +300,7 @@ class TestFuzzsearch:
             str(output_file),
             kmer_lengths,
             max_mismatches,
+            all_hits=True,
         ):
             self._print_result(
                 "test_no_false_positives", False, "fuzzsearch failed to run"
@@ -328,6 +335,7 @@ class TestFuzzsearch:
                 str(output_file),
                 [k],
                 max_mismatches,
+                all_hits=True,
             ):
                 self._print_result(
                     "test_kmer_length_relationship",
@@ -370,6 +378,7 @@ class TestFuzzsearch:
                 str(output_file),
                 kmer_lengths,
                 m,
+                all_hits=True,
             ):
                 self._print_result(
                     "test_mismatch_count_relationship",
@@ -418,6 +427,7 @@ class TestFuzzsearch:
             str(output_file),
             [6],
             0,
+            all_hits=True,
         ):
             self._print_result("test_index_reuse", False, "First run failed")
             return
@@ -437,6 +447,7 @@ class TestFuzzsearch:
             str(output_file),
             [6],
             0,
+            all_hits=True,
         ):
             self._print_result("test_index_reuse", False, "Second run failed")
             return
@@ -449,6 +460,91 @@ class TestFuzzsearch:
             self._print_result(
                 "test_index_reuse", False, "Index was rebuilt unexpectedly"
             )
+
+    def test_best_hit_only(self):
+        """Test default behavior: outputs only best hit per k-mer."""
+        query_file = self.test_data_dir / "query.fasta"
+        ref_file = self.test_data_dir / "reference.fasta"
+        output_all = self.output_dir / "test_all_hits.tsv"
+        output_best = self.output_dir / "test_best_hit.tsv"
+
+        kmer_lengths = [6]
+        max_mismatches = 2
+
+        # Run with all hits
+        if not run_fuzzsearch(
+            self.fuzzsearch_bin,
+            str(query_file),
+            str(ref_file),
+            str(output_all),
+            kmer_lengths,
+            max_mismatches,
+            all_hits=True,
+        ):
+            self._print_result("test_best_hit_only", False, "All hits run failed")
+            return
+
+        # Run with best hit only (default)
+        if not run_fuzzsearch(
+            self.fuzzsearch_bin,
+            str(query_file),
+            str(ref_file),
+            str(output_best),
+            kmer_lengths,
+            max_mismatches,
+            all_hits=False,
+        ):
+            self._print_result("test_best_hit_only", False, "Best hit run failed")
+            return
+
+        matches_all = parse_output_tsv(output_all)
+        matches_best = parse_output_tsv(output_best)
+
+        # Validate that best hit matches are valid
+        query_seqs = parse_fasta(query_file)
+        ref_seqs = parse_fasta(ref_file)
+
+        passed, failed, errors = validate_matches(
+            matches_best, query_seqs, ref_seqs, max_mismatches
+        )
+
+        if failed > 0:
+            self._print_result(
+                "test_best_hit_only",
+                False,
+                f"{failed} invalid best hit matches:\n  " + "\n  ".join(errors[:5]),
+            )
+            return
+
+        # Best hit should have fewer or equal matches than all hits
+        if len(matches_best) > len(matches_all):
+            self._print_result(
+                "test_best_hit_only",
+                False,
+                f"Best hit has more matches ({len(matches_best)}) than all hits ({len(matches_all)})",
+            )
+            return
+
+        # Every k-mer position should have at most 1 best hit
+        kmer_positions = {}
+        for match in matches_best:
+            key = (match["query_id"], match["k"], match["query_pos"])
+            kmer_positions[key] = kmer_positions.get(key, 0) + 1
+
+        max_hits_per_kmer = max(kmer_positions.values()) if kmer_positions else 0
+        if max_hits_per_kmer > 1:
+            self._print_result(
+                "test_best_hit_only",
+                False,
+                f"Found k-mer with {max_hits_per_kmer} hits (expected 1 or 0)",
+            )
+            return
+
+        self._print_result(
+            "test_best_hit_only",
+            True,
+            f"({len(matches_best)} best hits vs {len(matches_all)} all hits)",
+        )
 
     def test_gzipped_files(self):
         """Test end-to-end with gzipped query and reference files."""
@@ -479,6 +575,7 @@ class TestFuzzsearch:
             str(output_uncompressed),
             kmer_lengths,
             max_mismatches,
+            all_hits=True,
         ):
             self._print_result("test_gzipped_files", False, "Uncompressed run failed")
             return
@@ -493,6 +590,7 @@ class TestFuzzsearch:
             str(output_compressed),
             kmer_lengths,
             max_mismatches,
+            all_hits=True,
         ):
             self._print_result("test_gzipped_files", False, "Gzipped run failed")
             return
@@ -580,6 +678,7 @@ class TestFuzzsearch:
         self.test_kmer_length_relationship()
         self.test_mismatch_count_relationship()
         self.test_index_reuse()
+        self.test_best_hit_only()
         self.test_gzipped_files()
 
         print()
@@ -636,6 +735,7 @@ class TestFuzzsearch:
                 str(output_file),
                 [k],
                 max_mismatches,
+                all_hits=True,
             ):
                 self._print_result(
                     "test_known_matches", False, "fuzzsearch failed to run"
